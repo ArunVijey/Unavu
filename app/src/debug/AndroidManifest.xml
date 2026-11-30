@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug only: lets adb fire a reminder on the emulator to test notification taps
+     (adb shell am broadcast -n app.unavu.review/app.unavu.work.ReminderReceiver -\-es reminder_id dinner). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <receiver android:name="app.unavu.work.ReminderReceiver" android:exported="true" tools:replace="android:exported" />
+    </application>
+</manifest>

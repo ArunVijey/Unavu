@@ -94,7 +94,10 @@ class MainActivity : ComponentActivity() {
             }
             if (motionOff) { done(); return@setOnExitAnimationListener }
             val easing = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
-            provider.iconView.animate().scaleX(1.1f).scaleY(1.1f).setDuration(SPLASH_EXIT_MS).setInterpolator(easing).start()
+            // launches from a notification, widget or tile get an icon-less splash: iconView then throws instead of
+            // returning null, and that crash closed the app on every reminder tap
+            runCatching { provider.iconView }.getOrNull()
+                ?.animate()?.scaleX(1.1f)?.scaleY(1.1f)?.setDuration(SPLASH_EXIT_MS)?.setInterpolator(easing)?.start()
             // the splash background follows the phone's mode; fading it (not cutting) keeps a Light app on a dark phone
             // (or the reverse) from flashing the other palette
             provider.view.animate().alpha(0f).setDuration(SPLASH_EXIT_MS).setInterpolator(easing).withEndAction { done() }.start()

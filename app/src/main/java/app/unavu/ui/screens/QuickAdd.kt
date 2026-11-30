@@ -77,6 +77,9 @@ import androidx.compose.ui.unit.dp
 import app.unavu.R
 import app.unavu.data.Combo
 import app.unavu.data.FoodDb
+import app.unavu.data.Food
+import app.unavu.ui.SearchField
+import app.unavu.ui.EmptyState
 import app.unavu.data.Meal
 import app.unavu.data.NewItem
 import app.unavu.data.QuickParser
@@ -115,9 +118,11 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
 
-private enum class Mode(val labelRes: Int) { FOOD(R.string.f_mode_food), LIQUID(R.string.f_mode_liquid), WEIGHT(R.string.f_mode_weight) }
+private enum class Mode(val labelRes: Int) {
+    FOOD(R.string.f_mode_food), SEARCH(R.string.v13_mode_search), LIQUID(R.string.f_mode_liquid), WEIGHT(R.string.f_mode_weight)
+}
 
-/** The + sheet: mode tabs, type it like you say it, parsed preview, pick the meal, add. */
+/** The + sheet: mode tabs, type it like you say it (or search, as on the plate builder), parsed preview, pick the meal, add. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
@@ -136,9 +141,10 @@ fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val vm: AppViewModel = viewModel()
     // what was in the sheet when it was last closed without adding (kept for 10 minutes, same mode only)
-    val draft = remember { vm.quickAddDraft(request.mode) }
+    // a food request also picks up a Search draft: both are "add food" from the user's point of view
+    val draft = remember { vm.quickAddDraft(request.mode) ?: if (request.mode == Mode.FOOD.name) vm.quickAddDraft(Mode.SEARCH.name) else null }
     var restored by rememberSaveable { mutableStateOf(draft != null) }
-    var modeName by rememberSaveable { mutableStateOf(request.mode) }
+    var modeName by rememberSaveable { mutableStateOf(draft?.mode ?: request.mode) }
     val mode = runCatching { Mode.valueOf(modeName) }.getOrDefault(Mode.FOOD)
     var text by rememberSaveable { mutableStateOf(draft?.text ?: "") }
     var mealName by rememberSaveable { mutableStateOf<String?>(request.meal?.name ?: draft?.meal ?: suggestMeal(data.entriesOn(date).map { it.meal }.toSet()).name) }
@@ -151,12 +157,25 @@ fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
     val overrides = rememberSaveable(saver = OverridesSaver) {
         mutableStateMapOf<String, NewItem>().apply { draft?.let { putAll(it.overrides) } }
     }
+    /** Items from a tapped combo, and in Search mode everything picked from the results and quick picks. */
     var comboItems by rememberSaveable(stateSaver = ItemsSaver) { mutableStateOf<List<NewItem>>(draft?.comboItems ?: emptyList()) }
+    var query by rememberSaveable { mutableStateOf("") }
+    /** A search result being customised before it joins the list. */
+    var addingId by rememberSaveable { mutableStateOf<String?>(null) }
+    fun newItemFor(f: Food): NewItem {
+        val p = data.portions[f.id]
+        return NewItem(f.id, p?.qty ?: f.defaultQty, p?.unit?.takeIf { u -> f.units.any { it.name == u } } ?: f.units.first().name, p?.choices ?: emptyMap())
+    }
+    /** Quick-pick tile: add one, or one more of what is already picked. */
+    fun tapPick(f: Food) {
+        val i = comboItems.indexOfFirst { it.foodId == f.id }
+        comboItems = if (i >= 0) comboItems.mapIndexed { n, it -> if (n == i) it.copy(qty = it.qty + step(it)) else it } else comboItems + newItemFor(f)
+    }
     val focus = remember { FocusRequester() }
     LaunchedEffect(mode) { runCatching { focus.requestFocus() } }
 
     val parsed = remember(text, mode, data.portions) {
-        if (mode == Mode.WEIGHT) QuickParser.Result(emptyList(), emptyList())
+        if (mode == Mode.WEIGHT || mode == Mode.SEARCH) QuickParser.Result(emptyList(), emptyList())
         else QuickParser.parse(text, data.portions, liquidsOnly = mode == Mode.LIQUID)
     }
     val typed: List<Pair<String, NewItem>> = parsed.items.mapIndexed { i, it -> "$i:${it.food.id}".let { k -> k to (overrides[k] ?: it.toNew()) } }
@@ -173,7 +192,7 @@ fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
         vm.saveQuickAddDraft(QuickAddDraft(mode.name, text, mealName, cheat, waterMl, waist, overrides.toMap(), comboItems))
     }
     val startOver: () -> Unit = {
-        text = ""; overrides.clear(); comboItems = emptyList(); waterMl = 0; waist = ""; cheat = false
+        text = ""; query = ""; overrides.clear(); comboItems = emptyList(); waterMl = 0; waist = ""; cheat = false
         restored = false; vm.clearQuickAddDraft()
     }
     var dismissed by remember { mutableStateOf(false) }
@@ -202,18 +221,21 @@ fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
         Column(Modifier.fillMaxWidth().graphicsLayer { transformOrigin = TransformOrigin(0.92f, 1f); scaleX = enterScale; scaleY = enterScale }.padding(horizontal = 16.dp).padding(top = 16.dp).navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SlidingSegments(Mode.entries, mode, { stringResource(it.labelRes) }) { m ->
-                    modeName = m.name; text = ""; overrides.clear(); comboItems = emptyList(); restored = false
+                    modeName = m.name; text = ""; query = ""; overrides.clear(); comboItems = emptyList(); restored = false
                 }
                 Spacer(Modifier.weight(1f))
                 ArrowButton(Arrow.CLOSE, contentDescription = stringResource(R.string.f_close), onClick = dismissOnce)
             }
 
             // big natural-language field
-            val fieldLabel = stringResource(when (mode) { Mode.FOOD -> R.string.f_field_food; Mode.LIQUID -> R.string.f_field_liquid; Mode.WEIGHT -> R.string.f_field_weight })
-            Box(Modifier.padding(top = 14.dp, bottom = 6.dp)) {
+            val fieldLabel = stringResource(when (mode) { Mode.FOOD, Mode.SEARCH -> R.string.f_field_food; Mode.LIQUID -> R.string.f_field_liquid; Mode.WEIGHT -> R.string.f_field_weight })
+            if (mode == Mode.SEARCH) {
+                // the same search as the plate builder (Breakfast, Lunch… rows): one clear field, results as you type
+                SearchField(query, stringResource(R.string.r7a_search_hint), Modifier.padding(top = 14.dp, bottom = 6.dp), focusModifier = Modifier.focusRequester(focus)) { query = it }
+            } else Box(Modifier.padding(top = 14.dp, bottom = 6.dp)) {
                 if (text.isEmpty()) {
                     Text(
-                        stringResource(when (mode) { Mode.FOOD -> R.string.f_hint_food; Mode.LIQUID -> R.string.f_hint_liquid; Mode.WEIGHT -> R.string.f_hint_weight }),
+                        stringResource(when (mode) { Mode.FOOD, Mode.SEARCH -> R.string.f_hint_food; Mode.LIQUID -> R.string.f_hint_liquid; Mode.WEIGHT -> R.string.f_hint_weight }),
                         style = t.headline, color = c.hint.copy(alpha = 0.5f),
                     )
                 }
@@ -228,7 +250,7 @@ fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = fieldLabel },
                 )
             }
-            if (restored && (text.isNotBlank() || waterMl > 0 || comboItems.isNotEmpty() || waist.isNotBlank())) {
+            if (restored && (text.isNotBlank() || query.isNotBlank() || waterMl > 0 || comboItems.isNotEmpty() || waist.isNotBlank())) {
                 // the sheet was closed a moment ago with this in it: say so, and offer a clean start
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.r7e_draft_restored), style = t.caption, color = c.ink2, modifier = Modifier.weight(1f))
@@ -243,7 +265,16 @@ fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
             }
 
             when (mode) {
-                Mode.FOOD, Mode.LIQUID -> {
+                Mode.FOOD, Mode.LIQUID, Mode.SEARCH -> {
+                    if (mode == Mode.SEARCH) SearchBody(
+                        query, meal, comboItems,
+                        onPick = { addingId = it.id }, onTile = { tapPick(it) }, onDetails = { f -> leaveTo(Page.FoodDetail(f.id, date, meal)) },
+                        onNewFood = { leaveTo(Page.MyFood(null, query.trim().replaceFirstChar { it.uppercase() })) },
+                        onEdit = { i -> editingKey = "combo$i" },
+                        onRemove = { i -> comboItems = comboItems.filterIndexed { n, _ -> n != i } },
+                        onQty = { i, q -> comboItems = comboItems.mapIndexed { n, it -> if (n == i) it.copy(qty = q) else it } },
+                        kcalShown = kcalShown,
+                    )
                     // words we couldn't place get suggestions, never a silent guess
                     // don't nag about the word that is still being typed
                     val typing = if (text.isNotEmpty() && !text.last().isWhitespace()) text.trim().split(Regex("\\s+")).last().lowercase() else null
@@ -268,7 +299,11 @@ fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
                             Text(
                                 stringResource(R.string.f_search_all), style = t.label, fontWeight = FontWeight.Bold, color = c.accInk,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { role = Role.Button }
-                                    .clickable { leaveTo(Page.Plate(meal, date)) }.padding(top = 12.dp),
+                                    .clickable {
+                                        // keep what was understood, search for the word that wasn't
+                                        comboItems = all.map { it.second }
+                                        text = ""; overrides.clear(); query = word; modeName = Mode.SEARCH.name
+                                    }.padding(top = 12.dp),
                             )
                             Text(
                                 stringResource(R.string.f_add_to_my_foods, word), style = t.label, fontWeight = FontWeight.Bold, color = c.accInk,
@@ -277,7 +312,7 @@ fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
                             )
                         }
                     }
-                    if (all.isNotEmpty() || parsed.water.isNotEmpty()) {
+                    if (mode != Mode.SEARCH && (all.isNotEmpty() || parsed.water.isNotEmpty())) {
                         AppCard(padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                             all.forEachIndexed { n, (key, item) -> key(key) { StaggerIn(n) { ParsedRow(item) { editingKey = key } } } }
                             parsed.water.forEachIndexed { n, w -> key("water$n") { StaggerIn(all.size + n) { WaterRow(w.ml) } } }
@@ -337,12 +372,14 @@ fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
                     val canAdd = count > 0 && (!needsMeal || meal != null)
                     AddButton(
                         text = when {
-                            count == 0 -> stringResource(if (mode == Mode.FOOD) R.string.f_btn_type_food else R.string.f_btn_add_drink)
+                            count == 0 -> stringResource(
+                                when (mode) { Mode.FOOD -> R.string.f_btn_type_food; Mode.SEARCH -> R.string.v13_btn_search_food; else -> R.string.f_btn_add_drink },
+                            )
                             needsMeal && meal == null -> stringResource(R.string.f_btn_pick_meal)
                             all.isEmpty() -> stringResource(R.string.r7e_btn_add_water, fmtInt(waterTotal))
-                            mode == Mode.FOOD && waterTotal > 0 ->
+                            mode != Mode.LIQUID && waterTotal > 0 ->
                                 pluralStringResource(R.plurals.r7e_btn_add_items_water, all.size, all.size, fmtInt(totalKcal), fmtInt(waterTotal))
-                            mode == Mode.FOOD -> pluralStringResource(R.plurals.r7e_btn_add_items, all.size, all.size, fmtInt(totalKcal))
+                            mode != Mode.LIQUID -> pluralStringResource(R.plurals.r7e_btn_add_items, all.size, all.size, fmtInt(totalKcal))
                             count == 1 -> stringResource(R.string.f_btn_add_drink_one)
                             else -> stringResource(R.string.f_btn_add_drinks, count)
                         },
@@ -363,12 +400,12 @@ fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
                         feedback?.show(msg, ctx.getString(R.string.f_undo)) { store.restoreSnapshot(before) }
                         closeAfter()
                     }
-                    Text(
+                    if (mode != Mode.SEARCH) Text(
                         stringResource(R.string.f_build_plate), style = t.label, fontWeight = FontWeight.Bold, color = c.accInk, textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 12.dp).semantics { role = Role.Button }
                             .clickable { leaveTo(Page.Plate(meal, date)) },
                     )
-                    Text(
+                    if (mode != Mode.SEARCH) Text(
                         stringResource(if (mode == Mode.FOOD) R.string.f_tip_food else R.string.f_tip_liquid),
                         style = t.caption, color = c.ink2, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
                     )
@@ -405,6 +442,14 @@ fun QuickAddSheet(request: QuickAddRequest, onDismiss: () -> Unit) {
                     Spacer(Modifier.height(16.dp))
                 }
             }
+        }
+    }
+
+    addingId?.let(FoodDb::get)?.let { f ->
+        CustomiseSheet(f, comboItems.firstOrNull { it.foodId == f.id } ?: newItemFor(f), saveLabel = stringResource(R.string.v13_add_to_list), onDismiss = { addingId = null }) { ni ->
+            val i = comboItems.indexOfFirst { it.foodId == f.id }
+            comboItems = if (i >= 0) comboItems.mapIndexed { n, it -> if (n == i) ni else it } else comboItems + ni
+            addingId = null; query = ""
         }
     }
 
@@ -462,3 +507,48 @@ private val OverridesSaver = Saver<SnapshotStateMap<String, NewItem>, String>(
         mutableStateMapOf<String, NewItem>().apply { runCatching { Json.decodeFromString(itemMapSerializer, s) }.getOrNull()?.let { putAll(it) } }
     },
 )
+
+/**
+ * Search mode of the + sheet, built from the plate builder's own parts so it looks and behaves the same: results as
+ * you type (tap to customise and add, hold for details), quick picks for the meal when the field is empty, then the
+ * picked list with steppers.
+ */
+@Composable
+private fun SearchBody(
+    query: String, meal: Meal?, picked: List<NewItem>,
+    onPick: (Food) -> Unit, onTile: (Food) -> Unit, onDetails: (Food) -> Unit, onNewFood: () -> Unit,
+    onEdit: (Int) -> Unit, onRemove: (Int) -> Unit, onQty: (Int, Double) -> Unit, kcalShown: Int,
+) {
+    val data = LocalData.current
+    val longDetails = stringResource(R.string.f_hold_details)
+    if (query.isNotBlank()) {
+        val results = remember(query) { FoodDb.search(query) }
+        if (results.isEmpty()) {
+            EmptyState(
+                "\uD83D\uDD0D", stringResource(R.string.r7a_no_match_title, query.trim()), stringResource(R.string.r7a_no_match_body),
+                stringResource(R.string.r7a_add_as_new_food), onAction = onNewFood,
+            )
+        } else {
+            SectionTitle(stringResource(R.string.r7a_results_title), hint = stringResource(R.string.r7a_results_hint))
+            AppCard(padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+                results.forEach { f -> ResultRow(f, longDetails, onClick = { onPick(f) }, onLong = { onDetails(f) }) }
+            }
+        }
+    } else {
+        SectionTitle(stringResource(R.string.r7a_quick_picks), hint = stringResource(R.string.r7a_quick_picks_hint))
+        TileGrid(remember(data.entries, meal) { tilesFor(data, meal) }, picked, onTap = onTile, onLong = onPick)
+    }
+    if (picked.isNotEmpty()) {
+        SectionTitle(stringResource(R.string.v13_picked_title), hint = stringResource(R.string.v13_picked_hint))
+        AppCard(padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+            picked.forEachIndexed { i, it ->
+                val f = FoodDb.get(it.foodId) ?: return@forEachIndexed
+                key(i, it.foodId) { PlateRow(f, it, onEdit = { onEdit(i) }, onRemove = { onRemove(i) }, onQty = { q -> onQty(i, q) }) }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
+                Text(stringResource(R.string.v13_total), color = U.c.ink2, style = U.t.caption, modifier = Modifier.weight(1f))
+                Text(stringResource(R.string.r7e_kcal, fmtInt(kcalShown)), style = U.t.bodyS, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}

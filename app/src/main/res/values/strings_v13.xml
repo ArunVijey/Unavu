@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 1.3: search tab in the + sheet -->
+    <string name="v13_mode_search">Search</string>
+    <string name="v13_picked_title">Picked</string>
+    <string name="v13_picked_hint">Tap an item to customise it</string>
+    <string name="v13_btn_search_food">Search or tap a food</string>
+    <string name="v13_add_to_list">Add</string>
+    <string name="v13_total">Total</string>
+    <!-- 1.3: Today -->
+    <string name="v13_today_pill">Today</string>
+    <string name="v13_prev_day">Previous day</string>
+    <string name="v13_next_day">Next day</string>
+</resources>

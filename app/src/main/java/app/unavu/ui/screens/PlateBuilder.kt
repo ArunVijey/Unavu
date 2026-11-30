@@ -144,14 +144,14 @@ private val TILES = mapOf(
 )
 
 /** Foods you actually log most in this meal (last 60 days), then the defaults. */
-private fun tilesFor(d: AppData, meal: Meal?): List<Food> {
+internal fun tilesFor(d: AppData, meal: Meal?): List<Food> {
     val mine = d.entries.filter { meal == null || it.meal == meal }.takeLast(400).groupingBy { it.foodId }.eachCount()
         .entries.sortedByDescending { it.value }.map { it.key }
     val defaults = if (meal == null) TILES.values.flatten() else TILES.getValue(meal)
     return (mine + defaults).distinct().mapNotNull(FoodDb::get).take(15)
 }
 
-private fun step(item: NewItem): Double = if (item.unit == "g" || item.unit == "ml") 10.0 else if (item.unit == "piece" || item.unit == "egg" || item.unit == "slice") 1.0 else 0.5
+internal fun step(item: NewItem): Double = if (item.unit == "g" || item.unit == "ml") 10.0 else if (item.unit == "piece" || item.unit == "egg" || item.unit == "slice") 1.0 else 0.5
 
 // Plate items are saved as JSON (ComboItem is @Serializable and holds the same fields), so a half-built plate
 // survives rotation and process death.
@@ -388,7 +388,7 @@ fun PlateBuilderScreen(page: Page.Plate) {
 /** One search result: tap opens the customise sheet, hold opens Food detail. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ResultRow(f: Food, longLabel: String, onClick: () -> Unit, onLong: () -> Unit) {
+internal fun ResultRow(f: Food, longLabel: String, onClick: () -> Unit, onLong: () -> Unit) {
     val c = U.c
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).pressScale().semantics(mergeDescendants = true) { role = Role.Button }
@@ -410,7 +410,7 @@ private fun ResultRow(f: Food, longLabel: String, onClick: () -> Unit, onLong: (
 
 /** Quick-pick tiles in an adaptive grid: as many ~110 dp columns as fit (3 on a phone, more in landscape). */
 @Composable
-private fun TileGrid(tiles: List<Food>, items: List<NewItem>, onTap: (Food) -> Unit, onLong: (Food) -> Unit) {
+internal fun TileGrid(tiles: List<Food>, items: List<NewItem>, onTap: (Food) -> Unit, onLong: (Food) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cols = (maxWidth / TileMinWidth).toInt().coerceIn(3, 6)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -430,7 +430,7 @@ private fun TileGrid(tiles: List<Food>, items: List<NewItem>, onTap: (Food) -> U
 
 /** A plate line: name and "2 pieces · 130 kcal", then the shared stepper for the amount ("−" at the minimum removes it). */
 @Composable
-private fun PlateRow(f: Food, item: NewItem, onEdit: () -> Unit, onRemove: () -> Unit, onQty: (Double) -> Unit) {
+internal fun PlateRow(f: Food, item: NewItem, onEdit: () -> Unit, onRemove: () -> Unit, onQty: (Double) -> Unit) {
     val c = U.c
     val s = step(item)
     Row(

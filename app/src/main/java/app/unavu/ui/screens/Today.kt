@@ -36,6 +36,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.geometry.Size
 import app.unavu.ui.screens.today.BudgetHero
+import app.unavu.ui.screens.today.TodayPill
+import app.unavu.ui.screens.today.daySwipe
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import app.unavu.ui.theme.LocalReducedMotion
 import app.unavu.ui.theme.Motion
 import kotlinx.coroutines.delay
@@ -292,7 +296,9 @@ fun TodayScreen() {
 
     Column(Modifier.fillMaxSize()) {
         TopBar(dayLabel(date)) {
-            if (date != today()) IconCircle("⟲", contentDescription = stringResource(R.string.d_back_to_today)) { nav.date.value = today() }
+            AnimatedVisibility(date != today(), enter = fadeIn(fadeSpec) + expandHorizontally(motionTween(Motion.SHORT), Alignment.End), exit = fadeOut(fadeSpec) + shrinkHorizontally(motionTween(Motion.SHORT), Alignment.End)) {
+                TodayPill { nav.date.value = today() }
+            }
             GlyphCircle(LineGlyph.CALENDAR, stringResource(R.string.d_history)) { nav.push(Page.History) }
             Box {
                 GlyphCircle(LineGlyph.MORE, stringResource(R.string.d_more)) { menu = true }
@@ -351,7 +357,7 @@ fun TodayScreen() {
 
             // ---------- Budget hero ----------
             item(key = "hero", contentType = "hero") {
-                BudgetHero(Modifier.animateItem().staggerIn(1, seen).then(dayFade), t.kcal, eaten, left, byMeal, colors, total, t, data.settings.homeChips, { budgetLook = true }, { nutrientKey = it.key })
+                BudgetHero(Modifier.animateItem().staggerIn(1, seen).then(dayFade).daySwipe(date) { nav.date.value = it }, t.kcal, eaten, left, byMeal, colors, total, t, data.settings.homeChips, { budgetLook = true }, { nutrientKey = it.key })
             }
 
             item(key = "next", contentType = "next") {
